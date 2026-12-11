@@ -1,0 +1,77 @@
+{
+  "version": "accumulation_cet6_tech_medic_20261211_v1",
+  "source_file": "六级翻译练习/tech_medic.docx",
+  "source_sha256": "10589fea33fa6eb97d5e31e514f53a8fe4a9957c519e1302e82c586cb31e74f6",
+  "source_paragraphs": 14,
+  "source_paragraph_range": [
+    6,
+    14
+  ],
+  "groups": [
+    {
+      "name": "六级翻译练习 · 科技与医疗",
+      "entries": [
+        {
+          "english": "healthcare sector",
+          "item_type": "phrase",
+          "translation": "医疗事业；医疗卫生行业",
+          "source": "六级翻译练习/tech_medic.docx · 第6段\n原文：Healthcare sector 医疗事业\n整理说明：按常用小写词组格式录入；也可泛指医疗保健行业或医疗卫生部门。"
+        },
+        {
+          "english": "telemedicine",
+          "item_type": "word",
+          "translation": "n. 远程医疗",
+          "source": "六级翻译练习/tech_medic.docx · 第7段\n原文：Telemedicine 远程医疗\n整理说明：补充名词词性标注。"
+        },
+        {
+          "english": "offer consultations",
+          "item_type": "phrase",
+          "translation": "提供咨询",
+          "source": "六级翻译练习/tech_medic.docx · 第8段\n原文：Offer/provide consultations 提供咨询\n整理说明：原文以斜杠并列两个常用动词搭配，拆分为 offer consultations 与 provide consultations 两条收录，便于独立拼写练习。"
+        },
+        {
+          "english": "provide consultations",
+          "item_type": "phrase",
+          "translation": "提供咨询",
+          "source": "六级翻译练习/tech_medic.docx · 第8段\n原文：Offer/provide consultations 提供咨询\n整理说明：原文以斜杠并列两个常用动词搭配，拆分为 offer consultations 与 provide consultations 两条收录，便于独立拼写练习。"
+        },
+        {
+          "english": "diagnostic systems",
+          "item_type": "phrase",
+          "translation": "诊断系统",
+          "source": "六级翻译练习/tech_medic.docx · 第9段\n原文：Diagnostic systems 诊断系统\n整理说明：保留原文复数短语形式，按常用小写格式录入。"
+        },
+        {
+          "english": "electronic health records",
+          "item_type": "phrase",
+          "translation": "电子健康档案",
+          "source": "六级翻译练习/tech_medic.docx · 第10段\n原文：Electronic health records 电子健康档案\n整理说明：保留原文复数短语形式，按常用小写格式录入。"
+        },
+        {
+          "english": "duplicate examinations",
+          "item_type": "phrase",
+          "translation": "重复检查",
+          "source": "六级翻译练习/tech_medic.docx · 第11段\n原文：Duplicate examinations 重复检查\n整理说明：保留原文复数短语形式，按常用小写格式录入；此处 duplicate 作形容词，表示“重复的、多余的”。"
+        },
+        {
+          "english": "seek medical care",
+          "item_type": "phrase",
+          "translation": "就诊；就医",
+          "source": "六级翻译练习/tech_medic.docx · 第12段\n原文：Seek medical care 就诊"
+        },
+        {
+          "english": "integration",
+          "item_type": "word",
+          "translation": "n. 融合；结合；整合",
+          "source": "六级翻译练习/tech_medic.docx · 第13段\n原文：Integration 融合，结合\n整理说明：补充名词词性标注，常见搭配为 integration of A and B / integration between A and B。"
+        },
+        {
+          "english": "facilitate sb in (doing) sth",
+          "item_type": "phrase",
+          "translation": "使某人在（做）某事方面更加便捷；方便……",
+          "source": "六级翻译练习/tech_medic.docx · 第14段\n原文：Facilitate sb in (doing) sth 使某人在做某事方面更加便捷方便\n整理说明：保留搭配中的 (doing) 括号结构；in 后可接名词、代词或动名词。"
+        }
+      ]
+    }
+  ]
+}
