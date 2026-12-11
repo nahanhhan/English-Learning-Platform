@@ -113,6 +113,17 @@ pub fn definitions(data: &Path, english: &str) -> (Vec<String>, String) {
             "given a lower priority and set aside for later consideration",
             "back%20burner",
         )),
+        "versus" => Some(("against; in contrast to or as the alternative of", "versus")),
+        "raring" => Some(("full of enthusiasm or eagerness", "raring")),
+        "fleetingly" => Some(("for an instant; briefly", "fleetingly")),
+        "amid" => Some((
+            "in or into the middle of; surrounded by; during",
+            "amid",
+        )),
+        "best-seller" => Some((
+            "a popular product and especially a book whose sales are among the highest of its class",
+            "best-seller",
+        )),
         _ => None,
     };
     if let Some((meaning, link)) = supplement {
@@ -159,6 +170,10 @@ pub fn ipa(data: &Path, english: &str) -> String {
         "gaiety" => "ˈɡeɪɪti",
         "underprivileged" => "ˌʌn.dɚˈprɪv.əl.ɪdʒd",
         "unmatchable" => "ˌʌnˈmætʃ.ə.bəl",
+        "housemate" => "ˈhaʊs.meɪt",
+        "raring" => "ˈrer.ɪŋ",
+        "rockslide" => "ˈrɑkˌslaɪd",
+        "best-seller" => "ˌbestˈsel.ɚ",
         _ => "",
     };
     if !supplement.is_empty() {

@@ -32,6 +32,14 @@ SUPPLEMENTS = {
     "underprivileged": "ˌʌn.dɚˈprɪv.əl.ɪdʒd",
     # https://dictionary.cambridge.org/us/dictionary/english/unmatchable
     "unmatchable": "ˌʌnˈmætʃ.ə.bəl",
+    # https://dictionary.cambridge.org/us/dictionary/english/housemate
+    "housemate": "ˈhaʊs.meɪt",
+    # https://dictionary.cambridge.org/us/dictionary/english/raring
+    "raring": "ˈrer.ɪŋ",
+    # https://dictionary.cambridge.org/us/dictionary/english/rockslide
+    "rockslide": "ˈrɑkˌslaɪd",
+    # https://dictionary.cambridge.org/us/dictionary/english/bestseller
+    "best-seller": "ˌbestˈsel.ɚ",
 }
 
 

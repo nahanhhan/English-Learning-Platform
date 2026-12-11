@@ -240,7 +240,11 @@ fn seed(db: &Connection, dir: &Path) -> Result<()> {
             params![key, value],
         )?;
     }
-    for file in ["classroom_initial.json", "classroom_how_we_listen.json"] {
+    for file in [
+        "classroom_initial.json",
+        "classroom_how_we_listen.json",
+        "classroom_units_5_7_20261211.json",
+    ] {
         seed_library(db, dir, file, "classroom")?;
     }
     for file in [

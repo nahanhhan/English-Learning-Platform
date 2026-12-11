@@ -6,7 +6,11 @@ from app.models import ClassroomGroup, UserSetting
 from app.services.classroom import ClassroomError, save_entry
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
-BATCHES = ("classroom_initial.json", "classroom_how_we_listen.json")
+BATCHES = (
+    "classroom_initial.json",
+    "classroom_how_we_listen.json",
+    "classroom_units_5_7_20261211.json",
+)
 
 
 def seed_classroom(db):

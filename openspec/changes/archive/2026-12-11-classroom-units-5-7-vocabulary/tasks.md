@@ -1,0 +1,3 @@
+- [x] 核对本地与远端 Git 状态，逐页核对第五单元《I, we, they》与第七单元《Last man down: the fireman's story》照片词条。
+- [x] 生成 `backend/data/classroom_units_5_7_20261211.json`，在 Rust 与 Python 后端注册批次并补齐缺失音标与英文释义。
+- [x] 更新测试套件并运行 `pytest`、Rust 构建测试及实际本地库增量导入验证。

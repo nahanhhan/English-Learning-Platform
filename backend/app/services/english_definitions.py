@@ -13,6 +13,11 @@ SUPPLEMENTS = {
     "-tempered": (["having the kind of temperament specified by the preceding word"], "https://www.merriam-webster.com/dictionary/tempered"),
     "hooded": (["wearing or having a hood"], "https://www.merriam-webster.com/dictionary/hooded"),
     "back-burner": (["given a lower priority and set aside for later consideration"], "https://www.merriam-webster.com/dictionary/back%20burner"),
+    "versus": (["against; in contrast to or as the alternative of"], "https://www.merriam-webster.com/dictionary/versus"),
+    "raring": (["full of enthusiasm or eagerness"], "https://www.merriam-webster.com/dictionary/raring"),
+    "fleetingly": (["for an instant; briefly"], "https://www.merriam-webster.com/dictionary/fleetingly"),
+    "amid": (["in or into the middle of; surrounded by; during"], "https://www.merriam-webster.com/dictionary/amid"),
+    "best-seller": (["a popular product and especially a book whose sales are among the highest of its class"], "https://www.merriam-webster.com/dictionary/best-seller"),
 }
 
 @lru_cache(maxsize=1)

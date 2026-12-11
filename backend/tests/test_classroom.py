@@ -278,7 +278,13 @@ def test_photo_seed_adds_how_we_listen_once_and_preserves_existing_progress(data
     db.commit()
     seed_classroom(db)
     names = {g.name for g in db.query(Group)}
-    assert names == {"We are all dying", "Cultural childhoods", "How we listen"}
+    assert names == {
+        "We are all dying",
+        "Cultural childhoods",
+        "How we listen",
+        "I, we, they",
+        "Last man down: the fireman's story",
+    }
     assert (existing.translation, existing.completed) == ("用户释义", 7)
     new_group = db.query(Group).filter_by(name="How we listen").one()
     words = db.query(Entry).filter_by(group_id=new_group.id, item_type="word").all()
@@ -494,9 +500,43 @@ def test_definitions_and_prefetch_for_resumed_round(database):
     assert c.start(db, group.id, "word")["id"] == session["id"]
 
 
+def test_photo_seed_adds_units_5_and_7_and_excludes_other_sections(database):
+    db, _ = database
+    _seed_batch(db, DATA_DIR / "classroom_initial.json")
+    _seed_batch(db, DATA_DIR / "classroom_how_we_listen.json")
+    existing = db.query(Entry).first()
+    existing.translation, existing.completed = "既有释义", 5
+    db.commit()
+
+    seed_classroom(db)
+    assert (existing.translation, existing.completed) == ("既有释义", 5)
+
+    unit5 = db.query(Group).filter_by(name="I, we, they").one()
+    u5_words = db.query(Entry).filter_by(group_id=unit5.id, item_type="word").all()
+    u5_phrases = db.query(Entry).filter_by(group_id=unit5.id, item_type="phrase").all()
+    assert (len(u5_words), len(u5_phrases)) == (27, 6)
+    assert {"nuclear family", "stand on one's own (two) feet"} <= {e.english for e in u5_phrases}
+    assert all(c.american_ipa(e.english) and c.parts_of_speech(e.english, e.translation) for e in u5_words)
+
+    unit7 = db.query(Group).filter_by(name="Last man down: the fireman's story").one()
+    u7_words = db.query(Entry).filter_by(group_id=unit7.id, item_type="word").all()
+    u7_phrases = db.query(Entry).filter_by(group_id=unit7.id, item_type="phrase").all()
+    assert (len(u7_words), len(u7_phrases)) == (46, 14)
+    assert {"turnout coat", "come round", "steel oneself (against sth)"} <= {e.english for e in u7_phrases}
+    assert {"best-seller", "raring", "rockslide", "firehouse"} <= {e.english for e in u7_words}
+    assert all(c.american_ipa(e.english) and c.parts_of_speech(e.english, e.translation) for e in u7_words)
+
+    all_english = {e.english for e in db.query(Entry)}
+    assert {"Swedish", "Saudi Arabia", "Riyadh", "technically", "unplanned", "appalling", "hygienic"}.isdisjoint(all_english)
+
+    total = db.query(Entry).count()
+    seed_classroom(db)
+    assert db.query(Entry).count() == total
+
+
 def test_all_builtin_classroom_words_have_sourced_english_definitions():
     from app.services.english_definitions import definition_source, lookup_definitions
-    for filename in ("classroom_initial.json", "classroom_how_we_listen.json"):
+    for filename in ("classroom_initial.json", "classroom_how_we_listen.json", "classroom_units_5_7_20261211.json"):
         data = json.loads((DATA_DIR / filename).read_text(encoding="utf-8"))
         for group in data["groups"]:
             for english, _ in group["words"]:

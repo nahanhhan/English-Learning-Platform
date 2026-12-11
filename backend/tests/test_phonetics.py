@@ -15,9 +15,20 @@ def test_american_ipa_is_offline_normalized_and_marks_unknown():
 
 
 def test_all_initial_classroom_words_have_american_phonetics():
-    path = Path(__file__).resolve().parent.parent / "data/classroom_initial.json"
-    data = json.loads(path.read_text(encoding="utf-8"))
-    missing = [english for group in data["groups"] for english, _ in group["words"] if not american_ipa(english)]
+    data_dir = Path(__file__).resolve().parent.parent / "data"
+    assert american_ipa("housemate") == "ˈhaʊs.meɪt"
+    assert american_ipa("raring") == "ˈrer.ɪŋ"
+    assert american_ipa("rockslide") == "ˈrɑkˌslaɪd"
+    assert american_ipa("best-seller") == "ˌbestˈsel.ɚ"
+    missing = []
+    for filename in ("classroom_initial.json", "classroom_how_we_listen.json", "classroom_units_5_7_20261211.json"):
+        data = json.loads((data_dir / filename).read_text(encoding="utf-8"))
+        missing.extend(
+            english
+            for group in data["groups"]
+            for english, _ in group["words"]
+            if not american_ipa(english)
+        )
     assert missing == []
 
 

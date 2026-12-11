@@ -46,9 +46,10 @@ def test_all_shipped_words_and_classroom_words_have_parts_of_speech():
     books = json.loads((DATA_DIR / "words.json").read_text(encoding="utf-8"))
     missing = [w["headword"] for words in books.values() for w in words
                if not parts_of_speech(w["headword"], w["translation"], w.get("definition", ""))]
-    initial = json.loads((DATA_DIR / "classroom_initial.json").read_text(encoding="utf-8"))
-    missing += [english for group in initial["groups"] for english, translation in group["words"]
-                if not parts_of_speech(english, translation)]
+    for filename in ("classroom_initial.json", "classroom_how_we_listen.json", "classroom_units_5_7_20261211.json"):
+        data = json.loads((DATA_DIR / filename).read_text(encoding="utf-8"))
+        missing += [english for group in data["groups"] for english, translation in group["words"]
+                    if not parts_of_speech(english, translation)]
     assert missing == []
 
 
