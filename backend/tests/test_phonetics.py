@@ -45,6 +45,8 @@ def test_accumulation_missing_american_pronunciations_are_offline_available():
     assert american_ipa('unmatchable') == 'ˌʌnˈmætʃ.ə.bəl'
     assert american_ipa('telemedicine')
     assert american_ipa('integration')
+    for word in ('gratify', 'presumably', 'appalling', 'amiable', 'usher', 'exert', 'conform', 'outlet'):
+        assert american_ipa(word)
     assert american_ipa('ill-reputed') == american_ipa('ill reputed')
     assert american_ipa('ill-reputed')
     paths = (Path(__file__).resolve().parent.parent / 'data').glob('accumulation*.json')

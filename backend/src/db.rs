@@ -256,6 +256,7 @@ fn seed(db: &Connection, dir: &Path) -> Result<()> {
         "accumulation_notes_20261123.json",
         "accumulation_notes_20261124.json",
         "accumulation_cet6_tech_medic_20261211.json",
+        "accumulation_notes_20261212.json",
     ] {
         seed_library(db, dir, file, "accumulation")?;
     }

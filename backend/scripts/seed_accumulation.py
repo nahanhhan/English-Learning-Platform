@@ -15,6 +15,7 @@ NOVEMBER_ELEVENTH_PATH = INITIAL_PATH.with_name("accumulation_notes_20261111.jso
 NOVEMBER_TWENTY_THIRD_PATH = INITIAL_PATH.with_name("accumulation_notes_20261123.json")
 NOVEMBER_TWENTY_FOURTH_PATH = INITIAL_PATH.with_name("accumulation_notes_20261124.json")
 CET6_TECH_MEDIC_20261211_PATH = INITIAL_PATH.with_name("accumulation_cet6_tech_medic_20261211.json")
+DECEMBER_TWELFTH_PATH = INITIAL_PATH.with_name("accumulation_notes_20261212.json")
 
 
 def seed_accumulation(db):
@@ -27,6 +28,7 @@ def seed_accumulation(db):
         NOVEMBER_TWENTY_THIRD_PATH,
         NOVEMBER_TWENTY_FOURTH_PATH,
         CET6_TECH_MEDIC_20261211_PATH,
+        DECEMBER_TWELFTH_PATH,
     ):
         _seed_batch(db, json.loads(path.read_text(encoding="utf-8")))
 
