@@ -180,12 +180,13 @@ def test_old_classroom_session_survives_adding_new_library(client_db):
     old_rows = [(e.id, e.english, e.translation) for e in db.query(ClassroomEntry).order_by(ClassroomEntry.id)]
     seed_accumulation(db)
     accumulated = client.post("/api/accumulation/sessions", json={}).json()
-    assert accumulated["total"] == 50
+    assert accumulated["total"] == 20
+    assert accumulated["composition"] == {"due": 0, "new": 20, "early": 0, "fallback": 0}
     assert client.get(f"/api/classroom/sessions/current?group_id={group}").json() == session
     assert [(e.id, e.english, e.translation) for e in db.query(ClassroomEntry).order_by(ClassroomEntry.id)] == old_rows
 
 
-@pytest.mark.parametrize("count", [1, 49, 50, 51, 75])
+@pytest.mark.parametrize("count", [1, 19, 20, 21, 51, 75])
 def test_accumulation_round_size_boundaries_and_classroom_unchanged(client_db, count):
     client, db, _ = client_db
     for library in ("accumulation", "classroom"):
@@ -208,7 +209,7 @@ def test_accumulation_round_size_boundaries_and_classroom_unchanged(client_db, c
         response = client.post(f"/api/{library}/sessions", json={"group_id": group.id})
         assert response.status_code == 200, response.text
         session = response.json()
-        expected = min(count, 50) if library == "accumulation" else count
+        expected = min(count, 20) if library == "accumulation" else count
         assert session["total"] == expected
         rows = db.query(Question).filter_by(session_id=session["id"]).all()
         assert len(rows) == len({q.entry_id for q in rows}) == expected
@@ -264,7 +265,13 @@ def test_accumulation_selects_scoped_candidates_then_shuffles_display(client_db,
             assert options.count(correct) == 1
             positions[q.entry_id] = options.index(correct)
         answer_positions.append(positions)
-    assert orders == [list(reversed(expected[:50])), expected[:50]]
+    expected_pool = (expected[:40] + expected[60:70]) if source == "normal" else expected[:50]
+    if kind == "all" and source == "normal":
+        # 每种类型各有 60 条错题与 10 条新词，共 120 条错题与 20 条新词；取前 40 条错题 + 前 10 条新词。
+        due_all = [e.id for e in service.filtered(db, group.id, kind, library="accumulation") if e.in_mistake_book]
+        new_all = [e.id for e in service.filtered(db, group.id, kind, library="accumulation") if not e.in_mistake_book]
+        expected_pool = due_all[:40] + new_all[:10]
+    assert orders == [list(reversed(expected_pool)), expected_pool]
     assert set(answer_positions[0].values()) == {3}
     assert set(answer_positions[1].values()) == {2}
     overlap = set(orders[0]) & set(orders[1])
@@ -282,8 +289,8 @@ def test_accumulation_resume_preserves_sample_and_legacy_large_round(client_db, 
         selected = {q.entry_id for q in db.query(AccumulationSessionItem).filter_by(session_id=session["id"])}
         legacy_entries = db.query(AccumulationEntry).filter(
             AccumulationEntry.id.notin_(selected)
-        ).order_by(AccumulationEntry.id).limit(36).all()
-        for position, entry in enumerate(legacy_entries, start=50):
+        ).order_by(AccumulationEntry.id).limit(86 - len(selected)).all()
+        for position, entry in enumerate(legacy_entries, start=len(selected)):
             db.add(AccumulationSessionItem(session_id=session["id"], entry_id=entry.id,
                 position=position, snapshot=json.dumps(service.entry_payload(db, entry, library="accumulation")),
                 options=json.dumps([entry.translation, "干扰释义"])))
@@ -292,7 +299,7 @@ def test_accumulation_resume_preserves_sample_and_legacy_large_round(client_db, 
     wrong = next(o for o in first["options"] if o != first["translation"])
     session = action(client, session, "choice", wrong)
     session = action(client, session, "spell", "incorrect")
-    assert session["total"] == (86 if legacy else 50)
+    assert session["total"] == (86 if legacy else 20)
 
     def snapshot(connection):
         return [(q.id, q.entry_id, q.position, q.snapshot, q.options, q.stage, q.picked, q.spell_wrong)
@@ -310,7 +317,8 @@ def test_accumulation_resume_preserves_sample_and_legacy_large_round(client_db, 
         assert client.get("/api/accumulation/sessions/current").json() == session
         assert client.post("/api/accumulation/sessions", json={}).json() == session
     restarted = client.post("/api/accumulation/sessions", json={"restart": True}).json()
-    assert restarted["total"] == 50 and restarted["id"] != session["id"]
+    assert restarted["total"] == 21 and restarted["id"] != session["id"]
+    assert restarted["composition"] == {"due": 1, "new": 20, "early": 0, "fallback": 0}
     db.expire_all()
     entry = db.get(AccumulationEntry, first["id"])
     assert entry.in_mistake_book and entry.mistake_consec == 0 and entry.completed == 0
@@ -563,3 +571,135 @@ def test_december_twelfth_upgrade_preserves_edits_and_skips_duplicates(client_db
     assert db.query(AccumulationEntry).count() == 136
     assert outlet.translation == "n. 用户补充释义" and outlet.completed == 4
     assert not db.query(AccumulationEntry).filter_by(english="usher in").count()
+
+
+def test_accumulation_srs_transitions_and_quota_allocation(client_db):
+    from datetime import date, datetime, timedelta, timezone
+    from app.models import AccumulationReviewLog
+    from app.services import accumulation_learning as learning
+
+    client, db, _ = client_db
+    group = AccumulationGroup(name="SRS调度测试")
+    db.add(group)
+    db.flush()
+
+    today = date.today()
+    yesterday = today - timedelta(days=1)
+
+    due_entries, new_entries, early_entries, today_entries = [], [], [], []
+    # 45 条已到期词（越往前的越早到期）
+    for i in range(45):
+        e = service.save_entry(db, {"group_id": group.id, "item_type": "word",
+            "english": f"dueword{i}", "translation": f"n. 到期释义{i}"}, commit=False, library="accumulation")
+        e.srs_status = "review"
+        e.ease = 2.5
+        e.interval_days = 3.0
+        e.due_date = yesterday - timedelta(days=(45 - i) % 5)
+        e.reps = 2
+        e.last_review_date = yesterday - timedelta(days=3)
+        due_entries.append(e)
+
+    # 30 条未练新词
+    for i in range(30):
+        e = service.save_entry(db, {"group_id": group.id, "item_type": "word",
+            "english": f"newword{i}", "translation": f"n. 新词释义{i}"}, commit=False, library="accumulation")
+        new_entries.append(e)
+
+    # 20 条今天未练的未到期词，其中前 5 条正确率更低（hard/again）
+    for i in range(20):
+        e = service.save_entry(db, {"group_id": group.id, "item_type": "word",
+            "english": f"earlyword{i}", "translation": f"n. 未到期释义{i}"}, commit=False, library="accumulation")
+        e.srs_status = "review"
+        e.ease = 2.5
+        e.interval_days = 5.0
+        e.due_date = today + timedelta(days=3)
+        e.reps = 2
+        e.last_review_date = yesterday
+        early_entries.append(e)
+    db.flush()
+
+    for i, e in enumerate(early_entries):
+        db.add(AccumulationReviewLog(
+            entry_id=e.id, session_id=1, question_id=10000 + i,
+            choice_correct=(i >= 2), spelling_correct=(i >= 5),
+            completed_at=datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=1),
+        ))
+
+    # 5 条今天刚练过且未到期的词（应受冷却保护，不被用来补空位）
+    for i in range(5):
+        e = service.save_entry(db, {"group_id": group.id, "item_type": "word",
+            "english": f"todayword{i}", "translation": f"n. 今日已练{i}"}, commit=False, library="accumulation")
+        e.srs_status = "review"
+        e.ease = 2.5
+        e.interval_days = 3.0
+        e.due_date = today + timedelta(days=3)
+        e.reps = 2
+        e.last_review_date = today
+        today_entries.append(e)
+    db.commit()
+
+    # 场景 1：到期 45 + 新词 30 -> 保留 10 个新词 + 40 个到期词
+    stats = learning.statistics(db, [e.id for e in due_entries + new_entries + early_entries + today_entries])
+    selected, buckets = learning.select_entries(due_entries + new_entries, stats, today=today)
+    assert len(selected) == 50
+    assert sum(v == "due" for v in buckets.values()) == 40
+    assert sum(v == "new" for v in buckets.values()) == 10
+
+    # 场景 2：到期 15 + 新词 30 + 今日未练未到期 20 + 今日已练 5 -> 15 到期 + 20 新词 + 15 低正确率未到期词
+    selected2, buckets2 = learning.select_entries(
+        due_entries[:15] + new_entries + early_entries + today_entries, stats, today=today
+    )
+    assert len(selected2) == 50
+    assert sum(v == "due" for v in buckets2.values()) == 15
+    assert sum(v == "new" for v in buckets2.values()) == 20
+    assert sum(v == "early" for v in buckets2.values()) == 15
+    early_ids = {e.id for e, b in ((e, buckets2[e.id]) for e in selected2) if b == "early"}
+    assert {e.id for e in early_entries[:5]} <= early_ids
+    assert not ({e.id for e in today_entries} & {e.id for e in selected2})
+
+    # 场景 3：全部都在今天练过且未到期时，兜底仍可练习
+    selected3, buckets3 = learning.select_entries(today_entries, stats, today=today)
+    assert len(selected3) == 5 and all(v == "fallback" for v in buckets3.values())
+
+    # 验证 SM-2 推进：good (1 -> 3 -> 7.5), hard (新词 1, 老词 *1.2), again (0 & due=today)
+    g1 = learning.advance_srs("new", 2.5, 0.0, 0, 0, "good", today)
+    assert (g1["srs_status"], g1["interval_days"], g1["due_date"]) == ("learning", 1.0, today + timedelta(days=1))
+    g2 = learning.advance_srs(g1["srs_status"], g1["ease"], g1["interval_days"], g1["reps"], g1["lapses"], "good", today)
+    assert (g2["srs_status"], g2["interval_days"], g2["due_date"]) == ("review", 3.0, today + timedelta(days=3))
+    g3 = learning.advance_srs(g2["srs_status"], g2["ease"], g2["interval_days"], g2["reps"], g2["lapses"], "good", today)
+    assert g3["interval_days"] == 7.5 and g3["due_date"] == today + timedelta(days=8)
+
+    h1 = learning.advance_srs("new", 2.5, 0.0, 0, 0, "hard", today)
+    assert (h1["srs_status"], h1["interval_days"], h1["due_date"]) == ("learning", 1.0, today + timedelta(days=1))
+    a1 = learning.advance_srs("review", 2.5, 5.0, 3, 0, "again", today)
+    assert (a1["srs_status"], a1["interval_days"], a1["due_date"], a1["lapses"]) == ("learning", 0.0, today, 1)
+
+
+def test_accumulation_srs_backfill_replays_logs_and_legacy_entries(client_db):
+    from datetime import date, datetime, timedelta, timezone
+    from app.models import AccumulationReviewLog
+    from app.services import accumulation_learning as learning
+
+    _, db, _ = client_db
+    utterly = db.query(AccumulationEntry).filter_by(english="utterly").one()
+    completely = db.query(AccumulationEntry).filter_by(english="completely").one()
+    repute = db.query(AccumulationEntry).filter_by(english="repute").one()
+
+    # utterly 有 2 次全对日志；completely 只有旧版 completed=4 无日志；repute 在错题本无日志
+    now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
+    db.add(AccumulationReviewLog(entry_id=utterly.id, session_id=1, question_id=90001,
+                                 choice_correct=True, spelling_correct=True, completed_at=now_utc - timedelta(days=5)))
+    db.add(AccumulationReviewLog(entry_id=utterly.id, session_id=2, question_id=90002,
+                                 choice_correct=True, spelling_correct=True, completed_at=now_utc - timedelta(days=4)))
+    utterly.completed = 2
+    completely.completed = 4
+    repute.completed = 2
+    repute.in_mistake_book = True
+    db.commit()
+
+    learning.backfill_accumulation_srs(db, today=date.today())
+    db.expire_all()
+
+    assert utterly.srs_status == "review" and utterly.interval_days == 3.0 and utterly.reps == 2
+    assert completely.srs_status == "review" and completely.interval_days == 3.0 and completely.due_date == date.today()
+    assert repute.srs_status == "learning" and repute.interval_days == 0.0 and repute.due_date == date.today()

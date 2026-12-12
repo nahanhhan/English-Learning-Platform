@@ -2,12 +2,12 @@ use crate::{
     api::{ApiError, ApiResult, Query, number, text, yes},
     db, dictionary,
 };
+use chrono::{DateTime, Days, Local, NaiveDate, NaiveDateTime, Utc};
 use rand::seq::SliceRandom;
 use regex::Regex;
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 use std::{
-    cmp::Ordering,
     collections::{HashMap, HashSet},
     path::Path,
     sync::OnceLock,
@@ -286,9 +286,10 @@ fn entry_payload(db: &Connection, data: &Path, library: Library, mut row: Value)
 #[derive(Default)]
 struct Learning {
     all: i64,
-    correct: i64,
+    points_all: i64,
     recent: i64,
     recent_correct: i64,
+    points_recent: i64,
     latest: Option<String>,
 }
 
@@ -296,104 +297,353 @@ impl Learning {
     fn recent_accuracy(&self) -> Option<f64> {
         (self.recent > 0).then(|| self.recent_correct as f64 / self.recent as f64)
     }
-    fn accuracy_ratio(&self) -> Option<(i128, i128)> {
-        let all = i128::from(self.all);
-        let recent = i128::from(self.recent);
-        (recent > 0).then(|| {
-            (
-                4 * i128::from(self.recent_correct) * all + i128::from(self.correct) * recent,
-                5 * recent * all,
-            )
-        })
+    /// 分级熟练度（0.0~1.0）：全对=1.0，仅拼错=0.5，选错=0.0；最近10次占80%，全部历史占20%。
+    fn mastery_score(&self, in_mistake_book: bool) -> f64 {
+        if self.recent <= 0 || self.all <= 0 {
+            return if in_mistake_book { 0.0 } else { 0.5 };
+        }
+        let recent_ratio = self.points_recent as f64 / (2.0 * self.recent as f64);
+        let all_ratio = self.points_all as f64 / (2.0 * self.all as f64);
+        0.8 * recent_ratio + 0.2 * all_ratio
     }
 }
 
 fn learning(db: &Connection, entry: i64) -> ApiResult<Learning> {
     let totals = db::one(
         db,
-        "SELECT count(*) n,count(*) FILTER(WHERE choice_correct AND spelling_correct) correct,
+        "SELECT count(*) n,
+        coalesce(sum(CASE WHEN choice_correct AND spelling_correct THEN 2 WHEN choice_correct THEN 1 ELSE 0 END), 0) points,
         max(completed_at) latest FROM accumulation_review_logs WHERE entry_id=?1",
         [entry],
     )?
     .unwrap();
-    let recent = db::one(db,"SELECT count(*) n,count(*) FILTER(WHERE choice_correct AND spelling_correct) correct FROM (
-        SELECT choice_correct,spelling_correct FROM accumulation_review_logs WHERE entry_id=?1 ORDER BY completed_at DESC,id DESC LIMIT 10)",
-        [entry])?.unwrap();
+    let recent = db::one(
+        db,
+        "SELECT count(*) n,
+        count(*) FILTER(WHERE choice_correct AND spelling_correct) correct,
+        coalesce(sum(CASE WHEN choice_correct AND spelling_correct THEN 2 WHEN choice_correct THEN 1 ELSE 0 END), 0) points
+        FROM (SELECT choice_correct,spelling_correct FROM accumulation_review_logs WHERE entry_id=?1 ORDER BY completed_at DESC,id DESC LIMIT 10)",
+        [entry],
+    )?
+    .unwrap();
     Ok(Learning {
         all: number(&totals, "n"),
-        correct: number(&totals, "correct"),
+        points_all: number(&totals, "points"),
         recent: number(&recent, "n"),
         recent_correct: number(&recent, "correct"),
+        points_recent: number(&recent, "points"),
         latest: totals["latest"].as_str().map(str::to_owned),
     })
 }
 
-fn rank<T>(
-    mut values: Vec<(i64, T)>,
-    compare: impl Fn(&T, &T) -> Ordering,
-) -> (HashMap<i64, i128>, i128) {
-    values.sort_by(|a, b| compare(&a.1, &b.1));
-    let mut result = HashMap::new();
-    let n = values.len();
-    let scale = 2 * n.saturating_sub(1).max(1) as i128;
-    let mut start = 0;
-    while start < n {
-        let mut end = start + 1;
-        while end < n && compare(&values[end].1, &values[start].1) == Ordering::Equal {
-            end += 1;
-        }
-        let rank = if n == 1 {
-            scale / 2
-        } else {
-            (start + end - 1) as i128
-        };
-        for (id, _) in &values[start..end] {
-            result.insert(*id, rank);
-        }
-        start = end;
-    }
-    (result, scale)
+struct SrsState {
+    status: String,
+    ease: f64,
+    interval: f64,
+    due_date: NaiveDate,
+    reps: i64,
+    lapses: i64,
+    last_review_date: NaiveDate,
 }
 
-fn prioritize(db: &Connection, entries: &mut Vec<Value>) -> ApiResult<()> {
-    let mut accuracy = Vec::new();
-    let mut elapsed = Vec::new();
-    let mut counts = Vec::new();
-    for entry in entries.iter() {
-        let id = number(entry, "id");
-        let stats = learning(db, id)?;
-        if let Some(value) = stats.accuracy_ratio() {
-            accuracy.push((id, value));
+fn advance_srs(
+    status: &str,
+    ease: f64,
+    interval: f64,
+    reps: i64,
+    lapses: i64,
+    rating: &str,
+    review_date: NaiveDate,
+) -> SrsState {
+    let mut ease = if ease <= 0.0 { 2.5 } else { ease };
+    let is_new = status == "new" || interval <= 0.0;
+    let (next_status, next_interval, next_lapses, offset_days) = match rating {
+        "again" => {
+            ease = (ease - 0.2).max(1.3);
+            ("learning", 0.0, lapses + 1, 0_u64)
         }
-        if let Some(value) = stats.latest {
-            elapsed.push((id, std::cmp::Reverse(value)));
+        "hard" => {
+            ease = (ease - 0.05).max(1.3);
+            let (next_status, next_interval) = if is_new {
+                ("learning", 1.0)
+            } else {
+                ("review", (interval * 1.2).max(1.0))
+            };
+            let days = next_interval.round_ties_even().max(1.0) as u64;
+            (next_status, next_interval, lapses, days)
         }
-        counts.push((id, -number(entry, "completed")));
-    }
-    let (accuracy, accuracy_scale) = rank(accuracy, |(left, lscale), (right, rscale)| {
-        (right * lscale).cmp(&(left * rscale))
-    });
-    let (elapsed, elapsed_scale) = rank(elapsed, Ord::cmp);
-    let (counts, count_scale) = rank(counts, Ord::cmp);
-    // 通分后使用整数比较，分数相同的候选始终按旧版词条编号决定先后。
-    let score = |entry: &Value| {
-        let id = number(entry, "id");
-        let neutral = if yes(entry, "in_mistake_book") {
-            accuracy_scale
-        } else {
-            accuracy_scale / 2
-        };
-        3 * accuracy.get(&id).copied().unwrap_or(neutral) * elapsed_scale * count_scale
-            + elapsed.get(&id).copied().unwrap_or(elapsed_scale / 2) * accuracy_scale * count_scale
-            + counts.get(&id).copied().unwrap_or(count_scale / 2) * accuracy_scale * elapsed_scale
+        _ => {
+            let (next_status, next_interval) = if is_new {
+                ("learning", 1.0)
+            } else if interval < 3.0 {
+                ("review", 3.0)
+            } else {
+                ("review", interval * ease)
+            };
+            let days = next_interval.round_ties_even().max(1.0) as u64;
+            (next_status, next_interval, lapses, days)
+        }
     };
-    entries.sort_by(|a, b| {
-        score(b)
-            .cmp(&score(a))
-            .then(number(a, "id").cmp(&number(b, "id")))
-    });
-    entries.truncate(50);
+    let due_date = review_date
+        .checked_add_days(Days::new(offset_days))
+        .unwrap_or(review_date);
+    SrsState {
+        status: next_status.to_owned(),
+        ease,
+        interval: next_interval,
+        due_date,
+        reps: reps + 1,
+        lapses: next_lapses,
+        last_review_date: review_date,
+    }
+}
+
+fn utc_to_local_date(raw: &str, fallback: NaiveDate) -> NaiveDate {
+    let cleaned = raw.trim().trim_end_matches('Z').replace('T', " ");
+    for fmt in ["%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%d %H:%M:%S"] {
+        if let Ok(naive) = NaiveDateTime::parse_from_str(&cleaned, fmt) {
+            return DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc)
+                .with_timezone(&Local)
+                .date_naive();
+        }
+    }
+    fallback
+}
+
+pub fn backfill_accumulation_srs(db: &Connection) -> anyhow::Result<()> {
+    const KEY: &str = "accumulation_srs_backfill_v1";
+    if db::setting(db, KEY, "0")? == "1" {
+        return Ok(());
+    }
+    let today = Local::now().date_naive();
+    let entries = db::rows(
+        db,
+        "SELECT id,in_mistake_book,completed,srs_status FROM accumulation_entries",
+        [],
+    )?;
+    for entry in entries {
+        if text(&entry, "srs_status") != "new" {
+            continue;
+        }
+        let id = number(&entry, "id");
+        let completed = number(&entry, "completed");
+        let mistake = yes(&entry, "in_mistake_book");
+        let logs = db::rows(
+            db,
+            "SELECT choice_correct,spelling_correct,completed_at FROM accumulation_review_logs WHERE entry_id=?1 ORDER BY completed_at ASC,id ASC",
+            [id],
+        )?;
+        if !logs.is_empty() {
+            let mut status = "new".to_owned();
+            let mut ease = 2.5_f64;
+            let mut interval = 0.0_f64;
+            let mut reps = 0_i64;
+            let mut lapses = 0_i64;
+            let mut due_date = today;
+            let mut last_date = today;
+            for log in &logs {
+                let rating = match (yes(log, "choice_correct"), yes(log, "spelling_correct")) {
+                    (true, true) => "good",
+                    (true, false) => "hard",
+                    (false, _) => "again",
+                };
+                let review_date = utc_to_local_date(text(log, "completed_at"), today);
+                let next = advance_srs(&status, ease, interval, reps, lapses, rating, review_date);
+                status = next.status;
+                ease = next.ease;
+                interval = next.interval;
+                due_date = next.due_date;
+                reps = next.reps;
+                lapses = next.lapses;
+                last_date = next.last_review_date;
+            }
+            reps = reps.max(completed);
+            db.execute(
+                "UPDATE accumulation_entries SET srs_status=?1,ease=?2,interval_days=?3,due_date=?4,reps=?5,lapses=?6,last_review_date=?7 WHERE id=?8",
+                params![
+                    status,
+                    ease,
+                    interval,
+                    due_date.to_string(),
+                    reps,
+                    lapses,
+                    last_date.to_string(),
+                    id
+                ],
+            )?;
+        } else if completed > 0 {
+            let (status, interval, lapses) = if mistake {
+                ("learning", 0.0_f64, 1_i64)
+            } else {
+                ("review", completed.min(3) as f64, 0_i64)
+            };
+            db.execute(
+                "UPDATE accumulation_entries SET srs_status=?1,ease=2.5,interval_days=?2,due_date=?3,reps=?4,lapses=?5,last_review_date=NULL WHERE id=?6",
+                params![status, interval, today.to_string(), completed, lapses, id],
+            )?;
+        }
+    }
+    db::set_setting(db, KEY, "1")?;
     Ok(())
+}
+
+fn parse_date(row: &Value, field: &str) -> Option<NaiveDate> {
+    row[field]
+        .as_str()
+        .and_then(|s| NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d").ok())
+}
+
+fn prioritize(
+    db: &Connection,
+    entries: &mut Vec<Value>,
+    source: &str,
+) -> ApiResult<HashMap<i64, &'static str>> {
+    const MAX_ROUND: usize = 50;
+    const NEW_MIN: usize = 10;
+    const NEW_MAX: usize = 20;
+
+    let today = Local::now().date_naive();
+    let today_str = today.to_string();
+    struct Info {
+        row: Value,
+        id: i64,
+        mistake: bool,
+        mistake_consec: i64,
+        status: String,
+        ease: f64,
+        interval: f64,
+        due: Option<NaiveDate>,
+        last_review: Option<NaiveDate>,
+        reps: i64,
+        mastery: f64,
+    }
+
+    let mut items = Vec::with_capacity(entries.len());
+    for row in entries.drain(..) {
+        let id = number(&row, "id");
+        let mistake = yes(&row, "in_mistake_book");
+        let stats = learning(db, id)?;
+        let mastery = stats.mastery_score(mistake);
+        let status = match row["srs_status"].as_str() {
+            Some(s) if !s.is_empty() => s.to_owned(),
+            _ => "new".to_owned(),
+        };
+        let ease = row["ease"].as_f64().filter(|v| *v > 0.0).unwrap_or(2.5);
+        let interval = row["interval_days"].as_f64().unwrap_or(0.0);
+        let due = parse_date(&row, "due_date");
+        let last_review = parse_date(&row, "last_review_date");
+        let reps = number(&row, "reps").max(number(&row, "completed"));
+        let mistake_consec = number(&row, "mistake_consec");
+        items.push(Info {
+            row,
+            id,
+            mistake,
+            mistake_consec,
+            status,
+            ease,
+            interval,
+            due,
+            last_review,
+            reps,
+            mastery,
+        });
+    }
+
+    let mut buckets = HashMap::new();
+    if source == "mistake" {
+        items.sort_by(|a, b| {
+            let a_due_now = a.status != "new" && a.due.is_none_or(|d| d <= today);
+            let b_due_now = b.status != "new" && b.due.is_none_or(|d| d <= today);
+            b_due_now
+                .cmp(&a_due_now)
+                .then_with(|| a.due.unwrap_or(today).cmp(&b.due.unwrap_or(today)))
+                .then_with(|| a.mistake_consec.cmp(&b.mistake_consec))
+                .then_with(|| a.mastery.total_cmp(&b.mastery))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        items.truncate(MAX_ROUND);
+        for item in items {
+            buckets.insert(item.id, "due");
+            entries.push(item.row);
+        }
+        return Ok(buckets);
+    }
+
+    let mut due_bucket = Vec::new();
+    let mut new_bucket = Vec::new();
+    let mut early_bucket = Vec::new();
+    let mut today_fallback = Vec::new();
+
+    for item in items {
+        let is_due = item.mistake || (item.status != "new" && item.due.is_none_or(|d| d <= today));
+        if is_due {
+            due_bucket.push(item);
+        } else if item.status == "new" {
+            new_bucket.push(item);
+        } else if item.last_review != Some(today) {
+            early_bucket.push(item);
+        } else {
+            today_fallback.push(item);
+        }
+    }
+
+    due_bucket.sort_by(|a, b| {
+        b.mistake
+            .cmp(&a.mistake)
+            .then_with(|| a.due.unwrap_or(today).cmp(&b.due.unwrap_or(today)))
+            .then_with(|| a.mastery.total_cmp(&b.mastery))
+            .then_with(|| a.ease.total_cmp(&b.ease))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    new_bucket.sort_by(|a, b| b.mistake.cmp(&a.mistake).then_with(|| a.id.cmp(&b.id)));
+    early_bucket.sort_by(|a, b| {
+        a.mastery
+            .total_cmp(&b.mastery)
+            .then_with(|| a.due.unwrap_or(today).cmp(&b.due.unwrap_or(today)))
+            .then_with(|| a.last_review.cmp(&b.last_review))
+            .then_with(|| a.reps.cmp(&b.reps))
+            .then_with(|| a.ease.total_cmp(&b.ease))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    today_fallback.sort_by(|a, b| {
+        a.mastery
+            .total_cmp(&b.mastery)
+            .then_with(|| a.interval.total_cmp(&b.interval))
+            .then_with(|| a.ease.total_cmp(&b.ease))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+
+    let reserved_new = new_bucket.len().min(NEW_MIN);
+    let due_take = due_bucket.len().min(MAX_ROUND - reserved_new);
+    let new_take = new_bucket
+        .len()
+        .min(NEW_MAX)
+        .min(MAX_ROUND - due_take);
+    let early_take = early_bucket
+        .len()
+        .min(MAX_ROUND - due_take - new_take);
+
+    for item in due_bucket.into_iter().take(due_take) {
+        buckets.insert(item.id, "due");
+        entries.push(item.row);
+    }
+    for item in new_bucket.into_iter().take(new_take) {
+        buckets.insert(item.id, "new");
+        entries.push(item.row);
+    }
+    for item in early_bucket.into_iter().take(early_take) {
+        buckets.insert(item.id, "early");
+        entries.push(item.row);
+    }
+
+    if entries.is_empty() {
+        let _ = today_str;
+        for item in today_fallback.into_iter().take(MAX_ROUND) {
+            buckets.insert(item.id, "fallback");
+            entries.push(item.row);
+        }
+    }
+    Ok(buckets)
 }
 
 fn choice_label(value: &str) -> String {
@@ -513,9 +763,11 @@ fn start(db: &mut Connection, data: &Path, library: Library, body: &Value) -> Ap
             "当前范围还没有词汇，请先添加或导入"
         }));
     }
-    if library.accumulated() {
-        prioritize(&tx, &mut selected)?;
-    }
+    let selection_buckets = if library.accumulated() {
+        prioritize(&tx, &mut selected, source)?
+    } else {
+        HashMap::new()
+    };
     selected.shuffle(&mut rand::rng());
     let mut pool = HashMap::new();
     for kind in selected
@@ -562,7 +814,10 @@ fn start(db: &mut Connection, data: &Path, library: Library, body: &Value) -> Ap
         let (local, fallback) = &pool[text(&entry, "item_type")];
         let choices = options(&entry, local, fallback)?;
         let entry_id = number(&entry, "id");
-        let snapshot = entry_payload(&tx, data, library, entry)?;
+        let mut snapshot = entry_payload(&tx, data, library, entry)?;
+        if let Some(bucket) = selection_buckets.get(&entry_id) {
+            snapshot["selection_bucket"] = json!(bucket);
+        }
         tx.execute(&format!("INSERT INTO {items}(session_id,entry_id,position,snapshot,options,stage,spell_wrong,rating)
             VALUES (?1,?2,?3,?4,?5,'choice',0,'')"),params![session,entry_id,position as i64,snapshot.to_string(),json!(choices).to_string()])?;
     }
@@ -605,11 +860,27 @@ fn session_payload(db: &Connection, data: &Path, library: Library, session: i64)
         )?;
     }
     let current = questions.get(cursor);
+    let valid_questions: Vec<_> = questions.iter().filter(|q| q["stage"] != "skipped").collect();
     let mut payload = json!({"id":session,"version":round["version"],"source":round["source"],"finished":current.is_none(),
-        "total":questions.iter().filter(|q|q["stage"]!="skipped").count(),
-        "completed":questions.iter().filter(|q|q["stage"]=="done").count(),
-        "correct":questions.iter().filter(|q|q["stage"]=="done" && q["rating"]=="good").count(),
+        "total":valid_questions.len(),
+        "completed":valid_questions.iter().filter(|q|q["stage"]=="done").count(),
+        "correct":valid_questions.iter().filter(|q|q["stage"]=="done" && q["rating"]=="good").count(),
         "updated_at":db::iso(text(&round,"updated_at")),"current":null});
+    if library.accumulated() {
+        let (mut due_count, mut new_count, mut early_count, mut fallback_count) = (0_usize, 0_usize, 0_usize, 0_usize);
+        for q in &valid_questions {
+            if let Ok(snap) = serde_json::from_str::<Value>(text(q, "snapshot")) {
+                match snap["selection_bucket"].as_str() {
+                    Some("due") => due_count += 1,
+                    Some("new") => new_count += 1,
+                    Some("early") => early_count += 1,
+                    Some("fallback") => fallback_count += 1,
+                    _ => {}
+                }
+            }
+        }
+        payload["composition"] = json!({"due": due_count, "new": new_count, "early": early_count, "fallback": fallback_count});
+    }
     if let Some(question) = current {
         let mut snapshot: Value = serde_json::from_str(text(question, "snapshot"))?;
         if snapshot["item_type"] == "word" {
@@ -780,6 +1051,31 @@ fn action(
                             [entry],
                         )?;
                         if library.accumulated() {
+                            if let Some(entry_row) = db::one(&tx, "SELECT srs_status,ease,interval_days,reps,lapses FROM accumulation_entries WHERE id=?1", [entry])? {
+                                let today = Local::now().date_naive();
+                                let next = advance_srs(
+                                    text(&entry_row, "srs_status"),
+                                    entry_row["ease"].as_f64().unwrap_or(2.5),
+                                    entry_row["interval_days"].as_f64().unwrap_or(0.0),
+                                    number(&entry_row, "reps"),
+                                    number(&entry_row, "lapses"),
+                                    rating,
+                                    today,
+                                );
+                                tx.execute(
+                                    "UPDATE accumulation_entries SET srs_status=?1,ease=?2,interval_days=?3,due_date=?4,reps=?5,lapses=?6,last_review_date=?7 WHERE id=?8",
+                                    params![
+                                        next.status,
+                                        next.ease,
+                                        next.interval,
+                                        next.due_date.to_string(),
+                                        next.reps,
+                                        next.lapses,
+                                        next.last_review_date.to_string(),
+                                        entry
+                                    ],
+                                )?;
+                            }
                             tx.execute("INSERT INTO accumulation_review_logs(entry_id,session_id,question_id,choice_correct,spelling_correct,completed_at)
                                 VALUES (?1,?2,?3,?4,?5,?6)",params![entry,session,qid,choice,spell,db::utc_now()])?;
                         }

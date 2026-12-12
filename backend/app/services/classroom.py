@@ -52,6 +52,11 @@ def entry_payload(db, entry, *, library="classroom", learning_stats=None):
         if learning_stats is None:
             learning_stats = learning.statistics(db, [entry.id]).get(entry.id, learning.LearningStats())
         payload.update(learning_stats.payload())
+        payload.update({
+            "srs_status": getattr(entry, "srs_status", "new") or "new",
+            "due_date": entry.due_date.isoformat() if getattr(entry, "due_date", None) else None,
+            "interval_days": getattr(entry, "interval_days", 0.0) or 0.0,
+        })
     return payload
 
 
@@ -157,9 +162,10 @@ def start(db, group_id=None, item_type="all", source="normal", restart=False, *,
     if not entries:
         raise ClassroomError("当前范围没有错题" if source == "mistake" else "当前范围还没有词汇，请先添加或导入")
     stats = {}
+    selection_buckets = {}
     if library == "accumulation":
         stats = learning.statistics(db, [e.id for e in entries])
-        entries = learning.select_entries(entries, stats)
+        entries, selection_buckets = learning.select_entries(entries, stats, source=source)
     # 先按学习情况选定入选词条，再打乱展示顺序；续练不经过这里。
     random.shuffle(entries)
     pools = {}
@@ -182,9 +188,11 @@ def start(db, group_id=None, item_type="all", source="normal", restart=False, *,
     db.add(session)
     db.flush()
     for position, (entry, options) in enumerate(snapshots):
+        snap_data = entry_payload(db, entry, library=library, learning_stats=stats.get(entry.id, learning.LearningStats()))
+        if entry.id in selection_buckets:
+            snap_data["selection_bucket"] = selection_buckets[entry.id]
         db.add(Question(session_id=session.id, entry_id=entry.id, position=position,
-                        snapshot=json.dumps(entry_payload(db, entry, library=library,
-                            learning_stats=stats.get(entry.id, learning.LearningStats())), ensure_ascii=False),
+                        snapshot=json.dumps(snap_data, ensure_ascii=False),
                         options=json.dumps(options, ensure_ascii=False)))
     db.commit()
     return session_payload(db, session, library=library)
@@ -208,6 +216,13 @@ def session_payload(db, session, *, library="classroom"):
                "finished": current is None, "total": len(valid), "completed": len(done),
                "correct": sum(q.rating == "good" for q in done),
                "updated_at": session.updated_at.isoformat(), "current": None}
+    if library == "accumulation":
+        counts = {"due": 0, "new": 0, "early": 0, "fallback": 0}
+        for q in valid:
+            bucket = json.loads(q.snapshot).get("selection_bucket")
+            if bucket in counts:
+                counts[bucket] += 1
+        payload["composition"] = counts
     if current:
         snapshot = json.loads(current.snapshot)
         if snapshot["item_type"] == "word" and not snapshot.get("part_of_speech"):

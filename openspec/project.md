@@ -9,7 +9,7 @@
 - **后端**：Rust + Axum + rusqlite（SQLite，文件 `backend/data/app.db`）+ reqwest（AI 服务调用）。Python 媒体工具按需调用 PyMuPDF、RapidOCR 和自然发音引擎。
 - **前端**：React 18 + Vite + TypeScript + Ant Design 5 + ECharts（按需引入、路由级代码分割），构建产物 `frontend/dist` 由 Rust 服务托管
 - **课内词汇**：独立分组词库，单词/短语释义选择后拼写，持久化整轮进度和错题本；PDF/Word 预览导入与本地 RapidOCR 扫描识别
-- **平时积累**：`/accumulation` 独立词库与数据表，复用课内的页面和训练逻辑。新轮次按正确率 60%、间隔 20%、累计次数 20% 的候选范围相对排名选最多 50 条后打乱题序，独立完成记录在重开后保留。词条、错题、轮次及浏览器草稿彼此隔离，整理笔记按批次一次性增量导入。
+- **平时积累**：`/accumulation` 独立词库与数据表，复用课内的页面和训练逻辑。新轮次基于 SM-2 遗忘曲线到期调度：优先安排今日到期词与错题，新词每轮保底 10 个、最多 20 个；不足 50 题时从今日未练词中按正确率由低到高补齐，随后打乱题序，独立完成记录在重开后保留。词条、错题、轮次及浏览器草稿彼此隔离，整理笔记按批次一次性增量导入。
 - **短句翻译**：`/short-translation` 与 `/api/short-translation` 独立题库、练习版本和复习状态；30 道原创模拟题按稳定编号增量导入，草稿留在浏览器。北京时间跨日巩固，模拟批改与即时修改不计次。
 - **AI**：支持本机 ChatGPT 登录的 Codex CLI（临时只读运行、三分钟超时、可选模型和推理强度）；兼容 Chat Completions 和 Anthropic Messages（Anthropic 官方 / DeepSeek 官方 / Google Gemini 官方 / OpenCode Go 订阅 / 智谱 / 自定义），每条服务模型配置分别保存推理模式与支持的强度，各练习可临时选择；密钥仅本地保存、接口掩码返回。Go 的 Claude 自动匹配订阅内部 Messages 接口，使用真实平台身份和每次独立练习稳定的会话头，不转官方直连或按量接口；订阅适用范围与可用额度单独核对。
 

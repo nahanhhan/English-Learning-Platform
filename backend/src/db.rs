@@ -130,7 +130,21 @@ pub fn open(path: &Path, seeds: &Path) -> Result<Connection> {
             ("mistake_consec", "INTEGER DEFAULT 0"),
         ],
     )?;
+    add_columns(
+        &tx,
+        "accumulation_entries",
+        &[
+            ("srs_status", "VARCHAR(20) NOT NULL DEFAULT 'new'"),
+            ("ease", "FLOAT NOT NULL DEFAULT 2.5"),
+            ("interval_days", "FLOAT NOT NULL DEFAULT 0.0"),
+            ("due_date", "DATE"),
+            ("reps", "INTEGER NOT NULL DEFAULT 0"),
+            ("lapses", "INTEGER NOT NULL DEFAULT 0"),
+            ("last_review_date", "DATE"),
+        ],
+    )?;
     seed(&tx, seeds)?;
+    crate::classroom::backfill_accumulation_srs(&tx)?;
     tx.execute(
         "UPDATE short_attempts SET status='failed', error='上次批改中断，作答已保存，可手动重试'
         WHERE status IN ('pending','grading')",

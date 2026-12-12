@@ -15,6 +15,7 @@ export interface ClassroomEntry {
   part_of_speech?: string
   in_mistake_book: boolean; mistake_consec: number; completed: number
   recent_accuracy?: number | null; recent_attempts?: number; last_practiced_at?: string | null
+  srs_status?: 'new' | 'learning' | 'review'; due_date?: string | null; interval_days?: number
 }
 export interface PracticeQuestion extends ClassroomEntry {
   option_labels?: string[]; translation_label?: string
@@ -24,6 +25,7 @@ export interface PracticeQuestion extends ClassroomEntry {
 export interface PracticeRound {
   id: number; version: number; source: PracticeSource; finished: boolean
   total: number; completed: number; correct: number; updated_at: string
+  composition?: { due: number; new: number; early: number; fallback: number }
   upcoming_speech?: { english: string; translation: string }[]
   current: PracticeQuestion | null
 }

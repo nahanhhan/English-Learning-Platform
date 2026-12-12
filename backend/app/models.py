@@ -218,6 +218,13 @@ class AccumulationEntry(Base):
     in_mistake_book: Mapped[bool] = mapped_column(Boolean, default=False)
     mistake_consec: Mapped[int] = mapped_column(Integer, default=0)
     completed: Mapped[int] = mapped_column(Integer, default=0)
+    srs_status: Mapped[str] = mapped_column(String(20), default="new")
+    ease: Mapped[float] = mapped_column(Float, default=2.5)
+    interval_days: Mapped[float] = mapped_column(Float, default=0.0)
+    due_date: Mapped[date | None] = mapped_column(Date, nullable=True, default=None)
+    reps: Mapped[int] = mapped_column(Integer, default=0)
+    lapses: Mapped[int] = mapped_column(Integer, default=0)
+    last_review_date: Mapped[date | None] = mapped_column(Date, nullable=True, default=None)
 
 
 class AccumulationSession(Base):

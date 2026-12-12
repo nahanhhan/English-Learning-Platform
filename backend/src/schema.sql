@@ -155,6 +155,13 @@ CREATE TABLE IF NOT EXISTS accumulation_entries (
 	in_mistake_book BOOLEAN NOT NULL,
 	mistake_consec INTEGER NOT NULL,
 	completed INTEGER NOT NULL,
+	srs_status VARCHAR(20) NOT NULL DEFAULT 'new',
+	ease FLOAT NOT NULL DEFAULT 2.5,
+	interval_days FLOAT NOT NULL DEFAULT 0.0,
+	due_date DATE,
+	reps INTEGER NOT NULL DEFAULT 0,
+	lapses INTEGER NOT NULL DEFAULT 0,
+	last_review_date DATE,
 	UNIQUE (group_id, item_type, normalized),
 	FOREIGN KEY(group_id) REFERENCES accumulation_groups (id)
 );

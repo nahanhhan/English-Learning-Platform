@@ -83,6 +83,35 @@ function classroomSense(english: string, translation: string, isAccumulation: bo
     : undefined
 }
 
+function localTodayIso() {
+  const now = new Date()
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+}
+
+function formatDueLabel(entry: ClassroomEntry) {
+  if (!entry.srs_status || entry.srs_status === 'new' || !entry.due_date) {
+    return entry.in_mistake_book ? '今天到期（错题）' : '新词（待首学）'
+  }
+  const diffDays = Math.round(
+    (Date.parse(`${entry.due_date}T00:00:00Z`) - Date.parse(`${localTodayIso()}T00:00:00Z`)) / 86400000,
+  )
+  if (diffDays < 0) return `已逾期 ${-diffDays} 天`
+  if (diffDays === 0) return '今天到期'
+  if (entry.in_mistake_book) return `今天到期（错题，原定 ${entry.due_date}）`
+  if (diffDays === 1) return '明天复习'
+  return `${diffDays} 天后复习（${entry.due_date}）`
+}
+
+function formatComposition(comp?: PracticeRound['composition']) {
+  if (!comp) return ''
+  const parts: string[] = []
+  if (comp.due > 0) parts.push(`到期/错题 ${comp.due}`)
+  if (comp.new > 0) parts.push(`新词 ${comp.new}`)
+  if (comp.early > 0) parts.push(`未到期薄弱补齐 ${comp.early}`)
+  if (comp.fallback > 0) parts.push(`今日巩固 ${comp.fallback}`)
+  return parts.length ? ` · 本轮构成：${parts.join(' / ')}` : ''
+}
+
 function AmericanAudio({ english, sense }: { english: string; sense?: 'purpose' }) {
   const [pulsing, setPulsing] = useState(false)
   const timerRef = useRef<ReturnType<typeof setTimeout>>()
@@ -657,13 +686,13 @@ export default function Classroom({ library = 'classroom' }: { library?: Vocabul
           </p>
           <p>
             {isAccumulation
-              ? '每轮按学习情况选取 50 个单词或短语，不足 50 个则全部练习；同一轮不重复，题序和选项位置随机。'
+              ? '每轮按遗忘曲线到期优先调度，最多 50 题；同一轮不重复，题序和选项位置随机。'
               : '每轮随机排列词汇和选项；继续上次复习时保留原顺序。'}
           </p>
           {isAccumulation && (
             <>
-              <p>选题依据：正确率 60% · 复习间隔 20% · 练习次数 20%。越易错、越久没练、练习越少，越优先安排。</p>
-              <p>继续上次复习保留原题量和进度；重新开始或再练一轮会按最新学习情况选题。</p>
+              <p>选题规则：优先安排今日到期复习词与错题，每轮控制 10–20 个新词；不足 50 题时，从今日未练词中按正确率由低到高补齐。</p>
+              <p>继续上次复习保留原题量和进度；重新开始或再练一轮会按最新到期状态与正确率重新抽题。</p>
             </>
           )}
           {round && !round.finished && (
@@ -678,7 +707,7 @@ export default function Classroom({ library = 'classroom' }: { library?: Vocabul
                     ? '已保存当前题结果'
                     : '正在选择释义'
               }`}
-              description={`保存于 ${round.updated_at.replace('T', ' ').slice(0, 16)}`}
+              description={`保存于 ${round.updated_at.replace('T', ' ').slice(0, 16)}${isAccumulation ? formatComposition(round.composition) : ''}`}
             />
           )}
           <Space wrap>
@@ -689,7 +718,7 @@ export default function Classroom({ library = 'classroom' }: { library?: Vocabul
               <Popconfirm
                 title={
                   isAccumulation
-                    ? '重新开始会按最新学习情况选取最多 50 条，替换当前未完成轮次，练习记录和错题保留。'
+                    ? '重新开始会按最新到期状态与正确率重新抽题（最多 50 条），替换当前未完成轮次，练习记录和错题保留。'
                     : '重新开始会重新打乱词汇和选项，替换当前未完成轮次，错题记录保留。'
                 }
                 onConfirm={() => begin(true)}
@@ -710,7 +739,7 @@ export default function Classroom({ library = 'classroom' }: { library?: Vocabul
           <Result
             status="success"
             title="本轮复习完成"
-            subTitle={`完成 ${round.completed} 题 · 首次全部答对 ${round.correct} 题 · 错题已保存`}
+            subTitle={`完成 ${round.completed} 题 · 首次全部答对 ${round.correct} 题 · 错题已保存${isAccumulation ? formatComposition(round.composition) : ''}`}
             extra={[
               <Button key="again" type="primary" loading={busy} onClick={() => begin(true)}>
                 再练一轮
@@ -1133,6 +1162,7 @@ export default function Classroom({ library = 'classroom' }: { library?: Vocabul
                               </span>
                             </Tooltip>
                           </div>
+                          <div>下次复习：{formatDueLabel(entry)}</div>
                           <div>累计练习：{entry.completed} 次</div>
                           <div>
                             上次练习：

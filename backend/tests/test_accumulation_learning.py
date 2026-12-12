@@ -1,5 +1,5 @@
 """积累选题权重、独立历史、原数据兼容与真实答题流程。"""
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from fractions import Fraction
 from types import SimpleNamespace
 
@@ -13,43 +13,61 @@ from app.services import accumulation_learning as learning
 from app.services import classroom as service
 
 
-def entry(key, completed=5, mistake=False):
-    return SimpleNamespace(id=key, completed=completed, in_mistake_book=mistake)
+def entry(key, completed=5, mistake=False, srs_status='new', ease=2.5,
+          interval_days=0.0, due_date=None, reps=0, last_review_date=None, mistake_consec=0):
+    return SimpleNamespace(
+        id=key, completed=completed, in_mistake_book=mistake, mistake_consec=mistake_consec,
+        srs_status=srs_status, ease=ease, interval_days=interval_days,
+        due_date=due_date, reps=reps, last_review_date=last_review_date,
+    )
 
 
-def stats(correct=5, attempts=5, when=datetime(2026, 11, 5)):
-    return learning.LearningStats(attempts, correct, min(attempts, 10), min(correct, 10), when)
+def stats(correct=5, attempts=5, when=datetime(2026, 11, 5), points_all=None, points_recent=None):
+    recent = min(attempts, 10)
+    recent_c = min(correct, 10)
+    p_all = 2 * correct if points_all is None else points_all
+    p_rec = 2 * recent_c if points_recent is None else points_recent
+    return learning.LearningStats(attempts, correct, p_all, recent, recent_c, p_rec, when)
 
 
-def test_exact_weights_and_direction():
-    entries = [entry(1), entry(2)]
-    # 只改变正确率时，低正确率的优先级比高正确率高 60%。
-    scores = learning.priorities(entries, {1: stats(0), 2: stats(5)})
-    assert scores == {1: Fraction(4, 5), 2: Fraction(1, 5)}
-    # 只改变间隔时，久未练习比刚练过高 20%。
-    scores = learning.priorities(entries, {1: stats(when=datetime(2026, 10, 1)), 2: stats()})
-    assert scores == {1: Fraction(3, 5), 2: Fraction(2, 5)}
-    # 只改变练习次数时，少练的比多练的高 20%。
-    entries[0].completed = 1
-    scores = learning.priorities(entries, {1: stats(), 2: stats()})
-    assert scores == {1: Fraction(3, 5), 2: Fraction(2, 5)}
-    # 三项冲突仍以 60/20/20 综合决定，而非各抽固定数量。
-    scores = learning.priorities([entry(1, 20), entry(2, 1)], {
-        1: stats(0), 2: stats(5, when=datetime(2026, 10, 1)),
-    })
-    assert scores == {1: Fraction(3, 5), 2: Fraction(2, 5)}
+def test_srs_bucket_priority_and_graded_mastery():
+    today = date(2026, 12, 12)
+    yesterday = today - timedelta(days=1)
+    future = today + timedelta(days=3)
+
+    # 新词保底 10 个、最多 20 个；剩余空位优先到期词，再按分级熟练度从低到高取今日未练的未到期词。
+    due_a = entry(1, srs_status='review', due_date=yesterday, last_review_date=yesterday)
+    early_again = entry(2, srs_status='review', due_date=future, last_review_date=yesterday)
+    early_hard = entry(3, srs_status='review', due_date=future, last_review_date=yesterday)
+    early_good = entry(4, srs_status='review', due_date=future, last_review_date=yesterday)
+    today_done = entry(5, srs_status='review', due_date=future, last_review_date=today)
+    new_item = entry(6, completed=0, srs_status='new')
+
+    stat_map = {
+        1: stats(2, 2),
+        2: stats(0, 2, points_all=0, points_recent=0),   # again -> 0.0
+        3: stats(0, 2, points_all=2, points_recent=2),   # hard -> 0.5
+        4: stats(2, 2, points_all=4, points_recent=4),   # good -> 1.0
+        5: stats(0, 2, points_all=0, points_recent=0),
+    }
+    selected, buckets = learning.select_entries(
+        [early_good, today_done, early_hard, new_item, early_again, due_a],
+        stat_map,
+        today=today,
+    )
+    assert [e.id for e in selected] == [1, 6, 2, 3, 4]
+    assert buckets == {1: 'due', 6: 'new', 2: 'early', 3: 'early', 4: 'early'}
 
 
-def test_average_ties_unknowns_and_stable_selection():
-    assert learning._ranks({1: 0, 2: 0, 3: 1}) == {1: Fraction(1, 4), 2: Fraction(1, 4), 3: 1}
-    entries = [entry(i) for i in range(65, 0, -1)]
-    assert set(learning.priorities(entries, {}).values()) == {Fraction(1, 2)}
-    assert [e.id for e in learning.select_entries(entries, {})] == list(range(1, 51))
-    assert learning.priorities([entry(1)], {}) == {1: Fraction(1, 2)}
-    assert learning.select_entries([], {}) == []
+def test_unknowns_new_cap_and_stable_selection():
+    entries = [entry(i, completed=0) for i in range(65, 0, -1)]
+    selected, buckets = learning.select_entries(entries, {})
+    assert [e.id for e in selected] == list(range(1, 21))
+    assert set(buckets.values()) == {'new'}
+    assert learning.select_entries([], {}) == ([], {})
     entries[0].in_mistake_book = True
-    assert learning.select_entries(entries, {})[0].id == 65
-    assert learning.priorities(entries, {})[65] == Fraction(4, 5)
+    mistake_first, _ = learning.select_entries(entries, {})
+    assert mistake_first[0].id == 65
     assert learning.LearningStats().payload() == {
         'recent_accuracy': None, 'recent_attempts': 0, 'last_practiced_at': None,
     }
@@ -71,12 +89,13 @@ def test_recent_ten_dominate_without_erasing_lifetime_history(client_db):
         observed = learning.statistics(reopened, [item.id])[item.id]
         assert observed.attempts == 20 and observed.correct == 10
         assert observed.recent_attempts == observed.recent_correct == 10
-        assert observed.accuracy == Fraction(9, 10)
+        assert observed.mastery_score() == float(Fraction(9, 10))
         assert observed.last_practiced_at == start + timedelta(days=19)
         assert observed.payload()['last_practiced_at'].endswith('Z')
         assert learning.statistics(reopened, []) == {}
         assert set(learning.statistics(reopened, [other.id])) == {other.id}
-        assert learning.statistics(reopened, [other.id])[other.id].recent_correct == 0
+        other_stats = learning.statistics(reopened, [other.id])[other.id]
+        assert other_stats.recent_correct == 0 and other_stats.mastery_score() == 0.5
 
 
 def test_equal_timestamps_use_latest_record_ids_for_recent_ten(client_db):
